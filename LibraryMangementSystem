@@ -1,0 +1,306 @@
+package libraryMangement;
+
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.awt.event.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+
+public class Library {
+
+   
+
+    static class IssueRecord {
+        String studentId;
+        String studentName;
+        LocalDate issueDate;
+        LocalDate dueDate;
+        LocalDate actualReturnDate;
+
+        IssueRecord(String studentId, String studentName, LocalDate issueDate, LocalDate dueDate) {
+            this.studentId = studentId;
+            this.studentName = studentName;
+            this.issueDate = issueDate;
+            this.dueDate = dueDate;
+            this.actualReturnDate = null;
+        }
+
+        long fine(int perDayFine) {
+            LocalDate ref = (actualReturnDate != null) ? actualReturnDate : LocalDate.now();
+            if (ref.isAfter(dueDate)) {
+                long days = ChronoUnit.DAYS.between(dueDate, ref);
+                return days * perDayFine;
+            }
+            return 0;
+        }
+
+        String displayReturnDate() {
+            return actualReturnDate == null ? "" : actualReturnDate.format(DateTimeFormatter.ISO_LOCAL_DATE);
+        }
+    }
+
+    static class Book {
+        String title;
+        String author;
+        int totalCopies;
+        int issuedCopies;
+        List<IssueRecord> history = new ArrayList<>();
+
+        Book(String title, String author, int totalCopies) {
+            this.title = title;
+            this.author = author;
+            this.totalCopies = totalCopies;
+            this.issuedCopies = 0;
+        }
+
+        boolean hasAvailable() {
+            return issuedCopies < totalCopies;
+        }
+
+        IssueRecord issueTo(String studentId, String studentName, int loanDays) {
+            if (!hasAvailable()) return null;
+            LocalDate now = LocalDate.now();
+            IssueRecord r = new IssueRecord(studentId, studentName, now, now.plusDays(loanDays));
+            history.add(r);
+            issuedCopies++;
+            return r;
+        }
+
+        IssueRecord returnByStudent(String studentId) {
+            for (int i = history.size() - 1; i >= 0; i--) {
+                IssueRecord r = history.get(i);
+                if (r.studentId.equals(studentId) && r.actualReturnDate == null) {
+                    r.actualReturnDate = LocalDate.now();
+                    issuedCopies = Math.max(0, issuedCopies - 1);
+                    return r;
+                }
+            }
+            return null;
+        }
+    }
+
+   
+
+    private final List<Book> books = new ArrayList<>();
+    private final int perDayFine = 5;
+    private final int loanDays = 15;
+
+    // UI
+    private final DefaultTableModel model;
+    private final JTable table;
+    private final JFrame mainFrame;
+
+    public Library() {
+        mainFrame = new JFrame("Library Management System");
+        mainFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        mainFrame.setSize(960, 620);
+        mainFrame.setLocationRelativeTo(null);
+        mainFrame.setLayout(new BorderLayout(8, 8));
+
+        String[] cols = {"BookID", "Title", "Author", "Total Copies", "Issued"};
+        model = new DefaultTableModel(cols, 0) {
+            @Override public boolean isCellEditable(int row, int col) { return false; }
+        };
+
+        table = new JTable(model);
+        table.setRowHeight(26);
+
+        JPanel left = new JPanel();
+        left.setLayout(new GridLayout(12, 1, 8, 8));
+        left.setPreferredSize(new Dimension(240, 0));
+
+        JButton btnAdd = new JButton("Add Book");
+        JButton btnIssue = new JButton("Issue Book");
+        JButton btnReturn = new JButton("Return Book");
+        JButton btnRefresh = new JButton("Refresh");
+
+        left.add(btnAdd);
+        left.add(btnIssue);
+        left.add(btnReturn);
+        left.add(btnRefresh);
+        left.add(new JLabel());
+        left.add(new JLabel("Fine: ₹" + perDayFine + " per day"));
+        left.add(new JLabel("Loan period: " + loanDays + " days"));
+
+        mainFrame.add(left, BorderLayout.WEST);
+        mainFrame.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        books.add(new Book("Java Basics", "Author A", 3));
+        books.add(new Book("Data Structures", "Narasimha", 5));
+        refreshTable();
+
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    int r = table.rowAtPoint(e.getPoint());
+                    if (r >= 0) openHistoryWindow(r);
+                }
+            }
+        });
+
+        btnAdd.addActionListener(a -> addBookDialog());
+        btnIssue.addActionListener(a -> issueBookDialogFromSelection());
+        btnReturn.addActionListener(a -> returnBookDialogById());
+        btnRefresh.addActionListener(a -> refreshTable());
+
+        SwingUtilities.invokeLater(() -> mainFrame.setVisible(true));
+    }
+
+
+    private void addBookDialog() {
+        JTextField titleF = new JTextField();
+        JTextField authorF = new JTextField();
+        JTextField copiesF = new JTextField();
+
+        Object[] msg = {
+                "Title:", titleF,
+                "Author:", authorF,
+                "Total Copies:", copiesF
+        };
+
+        int opt = JOptionPane.showConfirmDialog(mainFrame, msg, "Add Book", JOptionPane.OK_CANCEL_OPTION);
+        if (opt == JOptionPane.OK_OPTION) {
+            try {
+                String title = titleF.getText().trim();
+                String author = authorF.getText().trim();
+                int copies = Integer.parseInt(copiesF.getText().trim());
+                if (title.isEmpty() || author.isEmpty() || copies <= 0) throw new IllegalArgumentException();
+
+                books.add(new Book(title, author, copies));
+                refreshTable();
+                JOptionPane.showMessageDialog(mainFrame, "Book added.");
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(mainFrame, "Invalid input!");
+            }
+        }
+    }
+
+    private void issueBookDialogFromSelection() {
+        int row = table.getSelectedRow();
+        if (row == -1) {
+            JOptionPane.showMessageDialog(mainFrame, "Select a book.");
+            return;
+        }
+
+        Book b = books.get(row);
+
+        JTextField sid = new JTextField();
+        JTextField sname = new JTextField();
+        Object[] msg = {"Student ID:", sid, "Student Name:", sname};
+
+        int opt = JOptionPane.showConfirmDialog(mainFrame, msg, "Issue Book: " + b.title, JOptionPane.OK_CANCEL_OPTION);
+        if (opt == JOptionPane.OK_OPTION) {
+            String studentId = sid.getText().trim();
+            String studentName = sname.getText().trim();
+
+            if (studentId.isEmpty() || studentName.isEmpty()) {
+                JOptionPane.showMessageDialog(mainFrame, "Fields required.");
+                return;
+            }
+
+            if (!b.hasAvailable()) {
+                JOptionPane.showMessageDialog(mainFrame, "No copies available.");
+                return;
+            }
+
+            IssueRecord rec = b.issueTo(studentId, studentName, loanDays);
+            refreshTable();
+            JOptionPane.showMessageDialog(mainFrame, "Issued. Due: " + rec.dueDate.format(DateTimeFormatter.ISO_LOCAL_DATE));
+        }
+    }
+
+    private void returnBookDialogById() {
+        JTextField bookIdField = new JTextField();
+        JTextField studentIdField = new JTextField();
+
+        Object[] msg = {
+                "Book ID:", bookIdField,
+                "Student ID:", studentIdField
+        };
+
+        int opt = JOptionPane.showConfirmDialog(mainFrame, msg, "Return Book", JOptionPane.OK_CANCEL_OPTION);
+        if (opt == JOptionPane.OK_OPTION) {
+            try {
+                int bookId = Integer.parseInt(bookIdField.getText().trim());
+                String studentId = studentIdField.getText().trim();
+
+                if (studentId.isEmpty()) {
+                    JOptionPane.showMessageDialog(mainFrame, "Student ID required.");
+                    return;
+                }
+
+                if (bookId < 1 || bookId > books.size()) {
+                    JOptionPane.showMessageDialog(mainFrame, "Invalid Book ID.");
+                    return;
+                }
+
+                Book b = books.get(bookId - 1);
+                IssueRecord rec = b.returnByStudent(studentId);
+
+                if (rec == null) {
+                    JOptionPane.showMessageDialog(mainFrame, "No active issue found.");
+                } else {
+                    long fine = rec.fine(perDayFine);
+                    refreshTable();
+                    if (fine > 0) JOptionPane.showMessageDialog(mainFrame, "Returned. Fine: ₹" + fine);
+                    else JOptionPane.showMessageDialog(mainFrame, "Returned successfully.");
+                }
+
+            } catch (NumberFormatException nfe) {
+                JOptionPane.showMessageDialog(mainFrame, "Book ID must be a number.");
+            }
+        }
+    }
+
+    private void refreshTable() {
+        model.setRowCount(0);
+        int id = 1;
+        for (Book b : books) {
+            model.addRow(new Object[]{id++, b.title, b.author, b.totalCopies, b.issuedCopies});
+        }
+    }
+
+    private void openHistoryWindow(int bookRowIndex) {
+        Book b = books.get(bookRowIndex);
+
+        String[] cols = {"Student ID", "Student Name", "Issue Date", "Return Date", "Fine (₹)", "Copies"};
+        DefaultTableModel histModel = new DefaultTableModel(cols, 0) {
+            @Override public boolean isCellEditable(int row, int col) { return false; }
+        };
+
+        DateTimeFormatter df = DateTimeFormatter.ISO_LOCAL_DATE;
+
+        for (IssueRecord r : b.history) {
+            histModel.addRow(new Object[]{
+                    r.studentId,
+                    r.studentName,
+                    r.issueDate.format(df),
+                    r.displayReturnDate(),
+                    r.fine(perDayFine),
+                    1
+            });
+        }
+
+        JTable histTable = new JTable(histModel);
+        histTable.setRowHeight(26);
+
+        JScrollPane sp = new JScrollPane(histTable);
+
+        JFrame histFrame = new JFrame("Issue History — " + b.title);
+        histFrame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        histFrame.setSize(800, 400);
+        histFrame.setLocationRelativeTo(mainFrame);
+        histFrame.add(sp, BorderLayout.CENTER);
+
+        histFrame.setVisible(true);
+    }
+
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(Library::new);
+    }
+}
